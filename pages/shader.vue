@@ -34,6 +34,7 @@ const gpucanvas = ref<HTMLCanvasElement | null>(null)
 const runShader = ref(true)
 const uniforms = ref<UniformInput[]>([])
 const webgl = ref(true)
+const hasTouchInput = computed(() => Boolean(allShaders[selectedShader.value]?.handleTouchEvent))
 
 let gl: WebGL2RenderingContext | undefined | null;
 let gpuContext: GPUCanvasContext | null = null
@@ -76,18 +77,23 @@ onMounted(async () => {
   });
 
   resizeCanvas()
-  window.addEventListener("resize", resizeCanvas)
+  window.addEventListener("resize", resizeCanvas);
 
   //add canvas event listeners
-  glcanvas.value?.addEventListener("mousedown", (e)=>mouseEventHandler(e, 0))
-  glcanvas.value?.addEventListener("mouseup", (e)=>mouseEventHandler(e, 1))
-  glcanvas.value?.addEventListener("mousemove", (e)=>mouseEventHandler(e, 2))
-  glcanvas.value?.addEventListener("wheel", (e)=>mouseEventHandler(e, 3))
-  
-  gpucanvas.value?.addEventListener("mousedown", (e)=>mouseEventHandler(e, 0))
-  gpucanvas.value?.addEventListener("mouseup", (e)=>mouseEventHandler(e, 1))
-  gpucanvas.value?.addEventListener("mousemove", (e)=>mouseEventHandler(e, 2))
-  gpucanvas.value?.addEventListener("wheel", (e)=>mouseEventHandler(e, 3))
+  for (const canvas of [glcanvas.value, gpucanvas.value]) {
+    if (canvas) {
+      canvas.addEventListener("mousedown", (e) => mouseEventHandler(e, MouseEventType.down))
+      canvas.addEventListener("mouseup", (e) => mouseEventHandler(e, MouseEventType.up))
+      canvas.addEventListener("mouseleave", (e) => mouseEventHandler(e, MouseEventType.up))
+      canvas.addEventListener("mousemove", (e) => mouseEventHandler(e, MouseEventType.move))
+      canvas.addEventListener("wheel", (e) => mouseEventHandler(e, MouseEventType.wheel), { passive: false })
+
+      canvas.addEventListener("touchstart", (e: TouchEvent) => touchEventHandler(e, TouchEventType.start), { passive: false })
+      canvas.addEventListener("touchmove", (e: TouchEvent) => touchEventHandler(e, TouchEventType.move), { passive: false })
+      canvas.addEventListener("touchend", (e: TouchEvent) => touchEventHandler(e, TouchEventType.end), { passive: false })
+      canvas.addEventListener("touchcancel", (e: TouchEvent) => touchEventHandler(e, TouchEventType.end), { passive: false })
+    }
+  }
 
   shaderSwitch()
   mainLoop()
@@ -97,8 +103,12 @@ onUnmounted(() => {
   window.removeEventListener("resize", resizeCanvas)
 })
 
-function mouseEventHandler(e: MouseEvent,type:number) {
-  getShader()?.handleMouseEvent?.(e,type)
+function mouseEventHandler(e: MouseEvent, type: MouseEventType) {
+  getShader()?.handleMouseEvent?.(e, type)
+}
+
+function touchEventHandler(e: TouchEvent, type: TouchEventType) {
+  getShader()?.handleTouchEvent?.(e, type)
 }
 
 
@@ -168,8 +178,8 @@ function validateUniformVals(uniform: UniformInput) {
     </select>
   </div>
   <div class="container">
-    <canvas class="webglCanvas" ref="glcanvas" :hidden="!webgl"></canvas>
-    <canvas class="webgpuCanvas" ref="gpucanvas" :hidden="webgl"></canvas>
+    <canvas class="webglCanvas" ref="glcanvas" :hidden="!webgl" :style="{ touchAction: hasTouchInput ? 'none' : 'auto' }"></canvas>
+    <canvas class="webgpuCanvas" ref="gpucanvas" :hidden="webgl" :style="{ touchAction: hasTouchInput ? 'none' : 'auto' }"></canvas>
 
 
     <div class="uniforms" v-if="uniforms.length > 0">

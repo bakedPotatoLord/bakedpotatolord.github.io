@@ -121,3 +121,15 @@ export enum MouseEventType{
   move = 2,
   wheel = 3,
 }
+
+export enum TouchEventType{
+  start = 0,
+  move = 1,
+  end = 2,
+}
+
+export function getTouchPos(e: TouchEvent, touch: Touch): [number, number] {
+  const rect = (e.currentTarget as HTMLElement | null)?.getBoundingClientRect()
+  if (!rect) return [touch.clientX, touch.clientY]
+  return [touch.clientX - rect.left, touch.clientY - rect.top]
+}

@@ -53,6 +53,7 @@ export function getDefaultUniforms(): UniformInput[] {
 
 let lastx: number;
 let lasty:number;
+let lastPinchDist: number | null = null;
 let moving = false
 let zoom = 1
 let transform= new Matrix4().identity()
@@ -90,6 +91,84 @@ export function handleMouseEvent(e: MouseEvent,type:MouseEventType,) {
       zoom -= (e as WheelEvent).deltaY * 1e-2
       uniformsDirty = true
       break;
+  }
+}
+
+export function handleTouchEvent(e: TouchEvent, type: TouchEventType) {
+  if (e.cancelable) e.preventDefault()
+
+  switch (type) {
+    case TouchEventType.start: {
+      if (e.touches.length === 1) {
+        ;[lastx, lasty] = getTouchPos(e, e.touches[0])
+        lastPinchDist = null
+        moving = true
+      } else if (e.touches.length >= 2) {
+        const [x0, y0] = getTouchPos(e, e.touches[0])
+        const [x1, y1] = getTouchPos(e, e.touches[1])
+        lastx = (x0 + x1) * 0.5
+        lasty = (y0 + y1) * 0.5
+        lastPinchDist = Math.hypot(x1 - x0, y1 - y0)
+        moving = true
+      }
+      break
+    }
+    case TouchEventType.move: {
+      if (!moving) break
+      const scale = 0.5 ** zoom
+
+      if (e.touches.length === 1) {
+        const [x, y] = getTouchPos(e, e.touches[0])
+        const movex = (x - lastx) * 1e-2 * scale
+        const movey = (y - lasty) * 1e-2 * scale
+
+        transform.rotateY(movex)
+        transform.rotateX(movey)
+
+        lastx = x
+        lasty = y
+        uniformsDirty = true
+      } else if (e.touches.length >= 2) {
+        const [x0, y0] = getTouchPos(e, e.touches[0])
+        const [x1, y1] = getTouchPos(e, e.touches[1])
+        const midX = (x0 + x1) * 0.5
+        const midY = (y0 + y1) * 0.5
+        const dist = Math.hypot(x1 - x0, y1 - y0)
+
+        const movex = (midX - lastx) * 1e-2 * scale
+        const movey = (midY - lasty) * 1e-2 * scale
+        transform.rotateY(movex)
+        transform.rotateX(movey)
+
+        if (lastPinchDist !== null && lastPinchDist > 0 && dist > 0) {
+          zoom += Math.log2(dist / lastPinchDist)
+        }
+
+        lastx = midX
+        lasty = midY
+        lastPinchDist = dist
+        uniformsDirty = true
+      }
+      break
+    }
+    case TouchEventType.end: {
+      if (e.touches.length === 0) {
+        moving = false
+        lastPinchDist = null
+      } else if (e.touches.length === 1) {
+        ;[lastx, lasty] = getTouchPos(e, e.touches[0])
+        lastPinchDist = null
+        moving = true
+      } else {
+        const [x0, y0] = getTouchPos(e, e.touches[0])
+        const [x1, y1] = getTouchPos(e, e.touches[1])
+        lastx = (x0 + x1) * 0.5
+        lasty = (y0 + y1) * 0.5
+        lastPinchDist = Math.hypot(x1 - x0, y1 - y0)
+        moving = true
+      }
+      break
+    }
   }
 }
 

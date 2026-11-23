@@ -1,4 +1,3 @@
-import type {  MouseEventType } from "~/utils/shaderTools"
 import * as WavyMountain from "./waveSample/waveSampleShader"
 import * as Circles from "./circles/circleShader"
 import * as Attractor from "./attractor/attractorShader"
@@ -16,6 +15,7 @@ export default{ Attractor, Boids,Circles, Fractal, Raytracing, Sphere, WavyMount
   destroy: () => void
   getInfo: () => ShaderInfo
   handleMouseEvent?: (e: MouseEvent,type:MouseEventType) => void
+  handleTouchEvent?: (e: TouchEvent,type:TouchEventType) => void
   handleResize?: (width: number, height: number) => void
 }>
 
