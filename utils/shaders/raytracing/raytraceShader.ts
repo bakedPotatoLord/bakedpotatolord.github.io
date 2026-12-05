@@ -193,12 +193,9 @@ export async function shaderSetup(p: { gpuDevice: GPUDevice, gpuContext: GPUCanv
   device = p.gpuDevice
   gpuContext = p.gpuContext
 
-
-
   const shaderModule = device.createShaderModule({
     code: shaderCode
   });
-
 
   renderTexture = device.createTexture({
     size: {
