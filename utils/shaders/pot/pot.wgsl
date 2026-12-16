@@ -15,6 +15,12 @@ struct NoiseDescriptor{
   transform: mat3x3<f32>,
   amplitude: f32,
 }
+
+struct Light{
+  direction: vec3f,
+  color: vec3f,
+  intensity:f32
+}
  
 @group(0) @binding(0) var<uniform> uniforms:UniformData;
 
@@ -24,9 +30,19 @@ const maxSteps = 256u;
 const rayDistMin = 0.1;
 const rayDistMax = 20.0;
 
-const lightDirection = normalize(vec3f(0.05,1.0,0.15));
-const lightColor = vec3f(1.0,1.0,1.0);
-
+const numLights = 2u;
+const lights= array<Light,numLights>(
+  Light(
+    normalize(vec3f(-0.05,0.0,-1.15)),
+    vec3f(0.6863, 0.0196, 0.1098), // red
+    0.85
+  ),
+  Light(
+    normalize(vec3f(1.05,0.0,0.05)),
+    vec3f(0.388, 0.165, 0.482),
+    0.15
+  )
+) ;
 
 
 const potbaseColor = vec3f(0.612, 0.478, 0.325);
@@ -65,35 +81,58 @@ fn opSmoothUnion(a:f32, b:f32, k:f32)-> f32 {
     return mix(b, a, h) - k * h * (1.0 - h);
 }
 
+fn pingPong(x: f32, N: f32) -> f32 {
+  let cycle = floor(x / N);
+  let rem = x - cycle * N; // Standard Euclidean modulo in [0, N)
+  
+  // Check if cycle is odd (handles negative x properly)
+  let isOdd = (i32(cycle) & 1) != 0; 
+  
+  return select(rem, N - rem, isOdd);
+}
+
+fn smooth_lerp_cubic(a: f32, b: f32, t: f32) -> f32 {
+  let s = smoothstep(0.0, 1.0, t);
+  return mix(a, b, s);
+}
+
 fn potsdf(p:vec3f)-> f32{
 
   let q = p * vec3f(0.5,0.25,0.5);
   let cliptop = p.y - 0.0;
   let lip = p.y - potLipOffset;
 
-  const anglemul = 100.0 ;
+  const anglemul = 50.0 * (1.0/3.141592653) ;
 
+  // [0,2pi] -> [0,100]
   let angleYZ = (atan2(p.x,p.z)+ 3.1415926) * anglemul;
-  let angleadd = cos(angleYZ)*0.01;
+  // let angleadd = cos(angleYZ)*0.01;
+  let modded = pingPong(angleYZ % 2.0,1.0);
+  let heightmod = pingPong((p.y*10.0) % 2.0,1.0);
+  
+  let angleadd= smooth_lerp_cubic(0.02,0.00,modded*1.2);
+  let heightadd = smooth_lerp_cubic(0.02,0.00,heightmod);
+  let totalAdd =max(angleadd,heightadd);
 
-  let ellipse = sqrt(dot(q,q))- potOuterRadius+ angleadd;
+  let ellipse = sqrt(dot(q,q))- potOuterRadius- totalAdd;
   let carvedEllipse = max(ellipse, - (sqrt(dot(q,q))- potInnerRadius));
 
   
   let bottom = max( carvedEllipse , cliptop);
 
   let q1 = p * vec3f(0.5,0.55,0.5);
-  let topEllipse = sqrt(dot(q1,q1)) - potOuterRadius+ angleadd;
+  let topEllipse = sqrt(dot(q1,q1)) - potOuterRadius- totalAdd;
   let carvedTopEllipse = max(topEllipse, - (sqrt(dot(q1,q1))- potInnerRadius));
 
   let top = max(max(carvedTopEllipse,-cliptop),lip);
 
-  let q2 = vec2f(length(p.xz)-1.35,lip-0.13);
+  let q2 = vec2f( length(p.xz)-1.35, lip-0.13 );
   let torus = length(q2)-0.08;
 
   let completeEllipse = min(bottom,top);
 
   return opSmoothUnion(completeEllipse,torus,0.05)  ;
+  // return completeEllipse;
 }
 
 fn sphereNormal(p:vec3f) -> vec3f{
@@ -183,21 +222,24 @@ fn fs_main(input:VertexOutput) -> @location(0) vec4f {
 
   // let ident = identity(pos);
 
-  let transformedLightDir = normalize((uniforms.modelView * vec4f(lightDirection,1.0)).xyz);
 
   // let color = hash33(ident);
 
+
   let normal = normalize(potSDFNormal(pos));
-  let reflection = dot(normal,transformedLightDir);
-
+  let shadow = softshadow(pos,normal,0.1, 2.0,0.5);
   if(dist < 0.05){
+    var color = potbaseColor*0.2 ;
 
-    let shadow = softshadow(pos,normal,0.1, 2.0,0.5);
+    for(var i=0u;i<numLights;i++){
+      let transformedLightDir = normalize((uniforms.modelView * vec4f(lights[i].direction,1.0)).xyz);
+      let reflection = dot(normal,transformedLightDir);
+
+      color += (lights[i].color * reflection * lights[i].intensity );
+    }
 
     return vec4f( 
-      (potbaseColor*0.2  )
-      +(lightColor * reflection * 0.10 )+
-      (lightColor * shadow * 0.1 ),
+      color,
       1.0
     );
   }
