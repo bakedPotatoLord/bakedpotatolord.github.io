@@ -17,10 +17,18 @@ struct NoiseDescriptor{
 }
 
 struct Light{
-  direction: vec3f,
+  pos:vec3f,
   color: vec3f,
-  intensity:f32
+  intensity:f32,
+  specularIntensity:f32,
 }
+
+struct Material {
+  albedo: vec3f,
+  specular: vec3f,
+  shininess: f32, // e.g., 32.0 to 256.0
+};
+
  
 @group(0) @binding(0) var<uniform> uniforms:UniformData;
 
@@ -30,33 +38,54 @@ const maxSteps = 256u;
 const rayDistMin = 0.1;
 const rayDistMax = 20.0;
 
-const numLights = 2u;
+const numLights = 3u;
 const lights= array<Light,numLights>(
   Light(
-    normalize(vec3f(-0.05,0.0,-1.15)),
+    vec3f(0.0,-0.8,-4.5),
     vec3f(0.6863, 0.0196, 0.1098), // red
-    0.85
+    4.85,
+    150.0,
   ),
   Light(
-    normalize(vec3f(1.05,0.0,0.05)),
-    vec3f(0.388, 0.165, 0.482),
-    0.15
-  )
+    vec3f(2.0,-1.5,-4.0),
+    vec3f(0.388, 0.165, 0.482), //purplish
+    1.55,
+    100.0
+  ),
+  Light(
+    vec3f(3.0,-1.5,-0.0),
+    vec3f(0.388, 0.165, 0.482), //purplish
+    4.55,
+    1.0
+  ),
 ) ;
 
+const potMaterial = Material(
+  vec3f(0.439, 0.345, 0.235), //base color
+  vec3f(0.1, 0.1, 0.1), //specular
+  812.0 //shininess
+);
 
-const potbaseColor = vec3f(0.612, 0.478, 0.325);
-const potOuterRadius = 1.0;
+const ambientColor = vec3f(0.596, 0.388, 0.659);
+const ambientColorIntensity = 0.3;
+const scaledAmbientColor = ambientColor *ambientColorIntensity;
+
+const potOuterRadius = 2.2;
 const potThickness = 0.005;
 const potInnerRadius = potOuterRadius - potThickness;
+const potScale = vec3f(potOuterRadius,4.0,potOuterRadius);
+const potScaleInv = 1.0 / potScale;
+const potScaleInvSq = potScaleInv * potScaleInv;
 
-const potLipOffset= 1.3;
+const potTopScale = vec3f(potOuterRadius,1.8181,potOuterRadius);
+const potTopScaleInv = 1.0 / potTopScale;
+const potTopScaleInvSq = potTopScaleInv * potTopScaleInv;
 
 
-// returns a nice face from [1,0] and outputs [1,0]
-fn fade(t: f32) -> f32 {
-    return t * t * (3.0 - 2.0 * t);
-}
+const potLipOffset= 1.35;
+
+
+
 
 fn hash12(n:vec2f) -> f32{
   var p2 = fract(n * vec2(123.34, 456.21));
@@ -81,14 +110,9 @@ fn opSmoothUnion(a:f32, b:f32, k:f32)-> f32 {
     return mix(b, a, h) - k * h * (1.0 - h);
 }
 
-fn pingPong(x: f32, N: f32) -> f32 {
-  let cycle = floor(x / N);
-  let rem = x - cycle * N; // Standard Euclidean modulo in [0, N)
-  
-  // Check if cycle is odd (handles negative x properly)
-  let isOdd = (i32(cycle) & 1) != 0; 
-  
-  return select(rem, N - rem, isOdd);
+// returns a nice fade from [1,0] and outputs [1,0]
+fn fade(t: f32) -> f32 {
+    return t * t * (3.0 - 2.0 * t);
 }
 
 fn smooth_lerp_cubic(a: f32, b: f32, t: f32) -> f32 {
@@ -97,32 +121,41 @@ fn smooth_lerp_cubic(a: f32, b: f32, t: f32) -> f32 {
 }
 
 fn potsdf(p:vec3f)-> f32{
-
-  let q = p * vec3f(0.5,0.25,0.5);
   let cliptop = p.y - 0.0;
   let lip = p.y - potLipOffset;
 
-  const anglemul = 50.0 * (1.0/3.141592653) ;
+  const anglemul = 40.0 * (1.0/3.141592653) ;
 
-  // [0,2pi] -> [0,100]
+  // [0,2pi] -> [0,80]
   let angleYZ = (atan2(p.x,p.z)+ 3.1415926) * anglemul;
-  // let angleadd = cos(angleYZ)*0.01;
-  let modded = pingPong(angleYZ % 2.0,1.0);
-  let heightmod = pingPong((p.y*10.0) % 2.0,1.0);
+  let modded = fract(angleYZ); // 0-1 
+  let triangle = 1.0 - abs(modded * 2.0 - 1.0); // triangle wave going from 0-1 and then 1-0
+
+  const cutoff = 0.25;
+  const cutoffInvMul = 1.0 /(1.0 - cutoff);
+  let t = clamp((triangle - cutoff) * cutoffInvMul, 0.0, 1.0); // clamp area underneath cuttoff to 0.0, and span the rest to [0.0,1.0]
+
+  let angleadd = 0.015 * fade(t);
+
+  let heightMod = fract(p.y* 6.0);
+  let heightTriangle = 1.0 - abs(heightMod * 2.0 - 1.0);
+  let ht = clamp((heightTriangle - cutoff) * cutoffInvMul, 0.0, 1.0); // clamp area underneath cuttoff to 0.0, and span the rest to [0.0,1.0]
+  let heightadd = 0.015 * fade(ht);
   
-  let angleadd= smooth_lerp_cubic(0.02,0.00,modded*1.2);
-  let heightadd = smooth_lerp_cubic(0.02,0.00,heightmod);
-  let totalAdd =max(angleadd,heightadd);
+  let totalAdd = -opSmoothUnion(-angleadd,-heightadd, 0.005);
 
-  let ellipse = sqrt(dot(q,q))- potOuterRadius- totalAdd;
-  let carvedEllipse = max(ellipse, - (sqrt(dot(q,q))- potInnerRadius));
+  let k00 = length(p * potScaleInv);
+  let k01 = length(p * potScaleInvSq);
+  let ellipse = (k00 * (k00- 1.0) / k01 ) ;
 
+  let carvedEllipse = max(ellipse - totalAdd, (- ellipse )- potThickness);
   
   let bottom = max( carvedEllipse , cliptop);
-
-  let q1 = p * vec3f(0.5,0.55,0.5);
-  let topEllipse = sqrt(dot(q1,q1)) - potOuterRadius- totalAdd;
-  let carvedTopEllipse = max(topEllipse, - (sqrt(dot(q1,q1))- potInnerRadius));
+  
+  let k10 = length(p * potTopScaleInv);
+  let k11 = length(p * potTopScaleInvSq);
+  let topEllipse = (k10 * (k10- 1.0) / k11 );
+  let carvedTopEllipse = max(topEllipse - totalAdd,  (-topEllipse) - potThickness);
 
   let top = max(max(carvedTopEllipse,-cliptop),lip);
 
@@ -131,8 +164,7 @@ fn potsdf(p:vec3f)-> f32{
 
   let completeEllipse = min(bottom,top);
 
-  return opSmoothUnion(completeEllipse,torus,0.05)  ;
-  // return completeEllipse;
+  return opSmoothUnion(completeEllipse,torus,0.2)  ;
 }
 
 fn sphereNormal(p:vec3f) -> vec3f{
@@ -182,6 +214,21 @@ fn softshadow( ro:vec3f, rd:vec3f, mint:f32, maxt:f32, k:f32 ) -> f32{
     return res;
 }
 
+fn specular_blinn_phong(
+    normal: vec3f,
+    light_dir: vec3f,
+    view_dir: vec3f,
+    shininess: f32
+) -> f32 {
+    let n_dot_l = max(dot(normal, light_dir), 0.0);
+    if (n_dot_l <= 0.0) {
+        return 0.0;
+    }
+    let half_dir = normalize(light_dir + view_dir);
+    let n_dot_h = max(dot(normal, half_dir), 0.0);
+    return pow(n_dot_h, shininess);
+}
+
 
 @vertex
 fn vs_main(@builtin(vertex_index) in_vertex_index: u32) -> VertexOutput {
@@ -220,22 +267,19 @@ fn fs_main(input:VertexOutput) -> @location(0) vec4f {
     }
   }
 
-  // let ident = identity(pos);
-
-
-  // let color = hash33(ident);
-
 
   let normal = normalize(potSDFNormal(pos));
-  let shadow = softshadow(pos,normal,0.1, 2.0,0.5);
   if(dist < 0.05){
-    var color = potbaseColor*0.2 ;
+    var color = scaledAmbientColor * potMaterial.albedo ;
 
     for(var i=0u;i<numLights;i++){
-      let transformedLightDir = normalize((uniforms.modelView * vec4f(lights[i].direction,1.0)).xyz);
-      let reflection = dot(normal,transformedLightDir);
+      let shadow = softshadow(pos,normal,0.1, 2.0,0.5);
+      let lightpos = lights[i].pos;
+      let lightdir = normalize(lightpos - pos);
+      let diffuse = max(dot(normal,lightdir),0.0) * potMaterial.albedo;
+      let specular = specular_blinn_phong(normal,lightdir,direction,potMaterial.shininess ) * potMaterial.specular * lights[i].specularIntensity;
 
-      color += (lights[i].color * reflection * lights[i].intensity );
+      color += (lights[i].color * (diffuse+ specular) * lights[i].intensity * shadow );
     }
 
     return vec4f( 
